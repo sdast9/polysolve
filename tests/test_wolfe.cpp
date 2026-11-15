@@ -159,7 +159,7 @@ namespace
               {"min_step_size_final", 1e-20},
               {"max_step_size_iter_final", 100},
               {"default_init_step_size", 1.},
-              {"step_ratio", .5},
+              {"step_ratio", .5}, {"accept_energy_decrease_in_grad_mode", false},
               {"Armijo", {{"c", 1e-4}, {"roundoff_tolerance", std::numeric_limits<double>::epsilon()}}},
               {"RobustArmijo", {{"delta_relative_tolerance", .1}}},
               {"Wolfe",

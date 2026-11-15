@@ -946,7 +946,7 @@ TEST_CASE("line-search-small-gradient-keeps-energy-bound", "[solver][line_search
     logger->set_level(spdlog::level::warn);
     const std::string method = GENERATE("Armijo", "RobustArmijo");
     const double eps = std::numeric_limits<double>::epsilon();
-    json p = {{"line_search", {{"method", method}, {"min_step_size", 1e-12}, {"max_step_size_iter", 100}, {"min_step_size_final", 1e-12}, {"max_step_size_iter_final", 100}, {"default_init_step_size", 1.}, {"step_ratio", .5}, {"Armijo", {{"c", 1e-4}, {"roundoff_tolerance", eps}}}, {"RobustArmijo", {{"delta_relative_tolerance", 1e-10}}}}}};
+    json p = {{"line_search", {{"method", method}, {"min_step_size", 1e-12}, {"max_step_size_iter", 100}, {"min_step_size_final", 1e-12}, {"max_step_size_iter_final", 100}, {"default_init_step_size", 1.}, {"step_ratio", .5}, {"accept_energy_decrease_in_grad_mode", false}, {"Armijo", {{"c", 1e-4}, {"roundoff_tolerance", eps}}}, {"RobustArmijo", {{"delta_relative_tolerance", 1e-10}}}}}};
     auto ls = line_search::LineSearch::create(p, *logger);
     ls->set_is_final_strategy(true);
     ls->reset_times();
@@ -1022,7 +1022,7 @@ TEST_CASE("line-search-refuses-uphill-direction", "[solver][line_search]")
                 {"min_step_size_final", 1e-20},
                 {"max_step_size_iter_final", 100},
                 {"default_init_step_size", 1.},
-                {"step_ratio", .5},
+                {"step_ratio", .5}, {"accept_energy_decrease_in_grad_mode", false},
                 {"Armijo", {{"c", c}, {"roundoff_tolerance", std::numeric_limits<double>::epsilon()}}},
                 {"RobustArmijo", {{"delta_relative_tolerance", .1}}},
                 {"Wolfe", {{"c2", .9}, {"growth_factor", 2.}, {"growth_limit", 16.}, {"max_evaluations", 20}, {"max_objective_restarts", 2}, {"approximate_wolfe_epsilon", 1e-6}}}}}};

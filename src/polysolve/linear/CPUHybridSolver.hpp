@@ -19,10 +19,10 @@
 // MPI here is nano-mpi: every rank is a thread of this process, so the solver
 // gets hypre's domain-decomposed algorithms without the caller having to
 // relaunch itself under mpirun. Everything below is ordinary MPI -- collectives,
-// MPI_IN_PLACE, shared-memory windows -- and nanompi.h adds only the three
-// entry points that create the ranks, since there is no launcher to do it.
+// MPI_IN_PLACE, shared-memory windows. The ranks themselves come from RankTeam,
+// which every solver in the process shares.
 #include <mpi.h>
-#include <nanompi.h>
+#include "mpi_utils/RankTeam.hpp"
 
 namespace polysolve::linear
 {
@@ -66,35 +66,26 @@ namespace polysolve::linear
         {
             CMD_CREATE,
             CMD_SET_PARAMETERS,
+            CMD_SET_BLOCK_SIZE,
+            CMD_SET_BLOCK_MAPPING,
             CMD_FACTORIZE,
             CMD_SOLVE,
-            CMD_DESTROY,
-            CMD_EXIT
+            CMD_DESTROY
         };
 
     private:
         POLYSOLVE_DELETE_MOVE_COPY(CPUHybridSolver)
 
+        // Rank 0 is the thread that created the solver and drives it. Every
+        // other rank holds its own instance, made on its own thread, in
+        // worker_registry; rank 0 sends each public call to it via send_command.
         int solver_id;
         static inline int next_id = 0;
-        static inline thread_local bool is_running_worker_loop = false;
         static inline thread_local std::unordered_map<int, std::unique_ptr<CPUHybridSolver>> worker_registry;
 
-    public:
-        static void run_worker_loop();
-        static inline bool &worker_loop_flag() { return is_running_worker_loop; }
-
-    private:
-
-        // rank 0 is the calling thread; ranks 1..n-1 are worker threads
-        static inline nanompi_team *rank_team = nullptr;
-        // The ranks exist only while a hybrid solver does. Anything else in the
-        // process that uses hypre (the plain HypreSolver, say) runs on the
-        // calling thread alone and must still see a one-rank world, so the last
-        // solver to be destroyed shuts the team down again.
-        static inline int live_solvers = 0;
-        static void ensure_ranks();
-        static void release_ranks();
+        // Rank 0 only: have every worker rank run cmd on its instance of this solver.
+        void send_command(SolverCmd cmd) const;
+        static void run_worker_command(SolverCmd cmd, int id);
 
     public:
         //////////////////////
@@ -103,6 +94,12 @@ namespace polysolve::linear
 
         // Set solver parameters
         virtual void set_parameters(const json &params) override;
+
+        // Set block size for multigrid solvers
+        virtual void set_block_size(int block_size) override;
+
+        // Set the function (block) assigned to each row for multigrid solvers
+        virtual void set_block_mapping(const Eigen::VectorXi &block_mapping) override;
 
         // Retrieve solve information
         virtual void get_info(json &params) const override;
@@ -137,6 +134,14 @@ namespace polysolve::linear
 
         // General solver settings
         int dimension_ = 1; // 1 = scalar (Laplace), 2 or 3 = vector (Elasticity)
+
+        // Optional per-row function (block) assignment for HYPRE_BoomerAMGSetDofFunc,
+        // indexed globally (i.e. by the row indices factorize() is given). Empty means
+        // the default interleaved mapping (row i belongs to function i % dimension_).
+        // Kept identically on every rank; each rank slices out its own local rows
+        // ([starts[myid], ends[myid]]) when handing HYPRE its local dof_func array.
+        Eigen::VectorXi block_mapping_;
+
         int max_iter_ = 10000;
         double rel_conv_tol_ = 1e-10;
         double abs_conv_tol_ = 0.0;
