@@ -256,6 +256,17 @@ namespace polysolve::linear
             {
                 use_gpu_ = params["Hypre"]["use_gpu"];
             }
+            // Fork compatibility: upstream moved the block size out of the
+            // options into set_block_size(), which Solver::create calls
+            // before this function. Scenes written before that (the Houdini
+            // asset's among them) carry it as Hypre/dimension, so a positive
+            // value here still sets it; 0, the default, leaves the caller's.
+            if (params["Hypre"].contains("dimension"))
+            {
+                const int dimension = params["Hypre"]["dimension"];
+                if (dimension > 0)
+                    dimension_ = dimension;
+            }
         }
 
 #ifndef HYPRE_USING_GPU
@@ -289,6 +300,7 @@ namespace polysolve::linear
     {
         params["num_iterations"] = num_iterations;
         params["final_res_norm"] = final_res_norm;
+        params["block_size"] = dimension_;
         params["num_ranks"] = rank_matrices_.empty() ? 1 : int(rank_matrices_.size());
         params["on_gpu"] = on_gpu_;
     }

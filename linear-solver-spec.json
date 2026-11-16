@@ -149,7 +149,8 @@
             "theta",
             "nodal_coarsening",
             "interp_rbms",
-            "use_gpu"
+            "use_gpu",
+            "dimension"
         ],
         "doc": "Settings for the Hypre solver. On the CPU, when built with MPI, the rows are split across the nano-mpi ranks (threads of this process); NANOMPI_NUM_RANKS sets how many, and the default is the number of cores."
     },
@@ -293,6 +294,12 @@
         "default": false,
         "type": "bool",
         "doc": "Solve on the GPU: the current CUDA device, as a single rank. Needs POLYSOLVE_WITH_CUDA=ON."
+    },
+    {
+        "pointer": "/Hypre/dimension",
+        "default": 0,
+        "type": "int",
+        "doc": "Block size (unknowns per node) of the system. Kept for scenes written before the block size moved to Solver::set_block_size: a positive value sets it, 0 leaves the value the caller supplied."
     },
     {
         "pointer": "/AMGCL/solver",

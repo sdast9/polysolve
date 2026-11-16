@@ -516,6 +516,34 @@ TEST_CASE("hypre", "[solver]")
     REQUIRE(err < 1e-8);
 }
 
+#ifdef POLYSOLVE_WITH_HYPRE
+// Fork compatibility: scenes written before the block size moved to
+// set_block_size() carry it as Hypre/dimension, and must still validate and
+// take effect; without the option the caller's block size is kept.
+TEST_CASE("hypre_dimension_option", "[solver]")
+{
+    static std::shared_ptr<spdlog::logger> logger = spdlog::stdout_color_mt("test_logger_hypre_dimension");
+    logger->set_level(spdlog::level::warn);
+
+    const auto block_size = [](const json &input, const int dimension) {
+        auto solver = Solver::create(input, *logger, /*strict_validation=*/true, dimension);
+        json info;
+        solver->get_info(info);
+        return info["block_size"].get<int>();
+    };
+
+    json with_option = {{"solver", "Hypre"}, {"Hypre", {{"dimension", 3}, {"nodal_coarsening", true}}}};
+    json without_option = {{"solver", "Hypre"}, {"Hypre", {{"nodal_coarsening", true}}}};
+    json no_block = {{"solver", "Hypre"}};
+
+    CHECK(block_size(with_option, 1) == 3);
+    CHECK(block_size(with_option, 2) == 3);
+    CHECK(block_size(without_option, 1) == 1);
+    CHECK(block_size(without_option, 2) == 2);
+    CHECK(block_size(no_block, 3) == 3);
+}
+#endif
+
 TEST_CASE("hypre_initial_guess", "[solver]")
 {
     const std::string path = POLYFEM_DATA_DIR;
