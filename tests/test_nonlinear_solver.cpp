@@ -1276,3 +1276,59 @@ TEST_CASE("adam-takes-its-own-steps", "[solver][adam]")
         CHECK((x - problem.solutions()[0]).norm() < 1e-5);
     }
 }
+
+TEST_CASE("track-info-off", "[solver]")
+{
+    // Turning /advanced/track_info off skips the bookkeeping (solver info, timings) and nothing
+    // else: the iterates, the status and the iteration count are the same, bit for bit.
+    static std::shared_ptr<spdlog::logger> logger = spdlog::stdout_color_mt("track-info-test");
+    logger->set_level(spdlog::level::warn);
+
+    for (const std::string solver_name : {"DenseNewton", "Newton", "L-BFGS", "GradientDescent"})
+    {
+        json linear_solver_params;
+        linear_solver_params["solver"] = solver_name == "Newton" ? "Eigen::SimplicialLDLT" : "Eigen::LDLT";
+
+        for (const std::string line_search : {"Backtracking", "RobustArmijo"})
+        {
+            Rosenbrock problem;
+            TestProblem::TVector x_start(problem.size());
+            x_start.setLinSpaced(problem.size(), -1.2, 1.0);
+
+            std::vector<TestProblem::TVector> x(3, x_start);
+            std::vector<int> iterations(3), status(3);
+            for (int mode = 0; mode < 3; ++mode)
+            {
+                json solver_params;
+                solver_params["solver"] = solver_name;
+                solver_params["line_search"]["method"] = line_search;
+                solver_params["max_iterations"] = 50;
+                solver_params["allow_out_of_iterations"] = true;
+                solver_params["advanced"]["track_info"] = mode == 1;
+                solver_params["advanced"]["iteration_diagnostics"] = mode == 2;
+
+                auto solver = Solver::create(solver_params, linear_solver_params, 1, *logger);
+                try
+                {
+                    solver->minimize(problem, x[mode]);
+                }
+                catch (const std::exception &)
+                {
+                    // A failed line search throws either way; compare where it stopped.
+                }
+                iterations[mode] = solver->current_criteria().iterations;
+                status[mode] = int(solver->status());
+                CHECK(solver->info().contains("energy") == (mode != 0));
+                if (mode == 2)
+                    CHECK(solver->info().at("iteration_diagnostics").is_object());
+            }
+            INFO(solver_name << " + " << line_search);
+            CHECK(x[0] == x[1]);
+            CHECK(iterations[0] == iterations[1]);
+            CHECK(status[0] == status[1]);
+            CHECK(x[1] == x[2]);
+            CHECK(iterations[1] == iterations[2]);
+            CHECK(status[1] == status[2]);
+        }
+    }
+}
