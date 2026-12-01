@@ -6,6 +6,7 @@ set(test_sources
 	main.cpp
 	test_linear_solver.cpp
 	test_nonlinear_solver.cpp
+	test_low_rank_newton.cpp
 	test_bfgs.cpp
 	test_wolfe.cpp
 	test_json.cpp

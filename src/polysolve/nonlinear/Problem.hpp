@@ -79,6 +79,14 @@ namespace polysolve::nonlinear
         /// @param[out] hessian Hessian of the function at x.
         virtual void hessian(const TVector &x, THessian &hessian) = 0;
 
+        /// @brief Optional Newton Hessian correction. The full Hessian is
+        /// hessian(x) + U diag(c) U^T, with one positive coefficient per column.
+        virtual void hessian_low_rank(const TVector &x, TMatrix &U, TVector &c)
+        {
+            U.resize(x.size(), 0);
+            c.resize(0);
+        }
+
         /// @brief Determine if the step from x0 to x1 is valid.
         /// @param x0 Starting point.
         /// @param x1 Ending point.

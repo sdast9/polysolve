@@ -2,6 +2,8 @@
 
 #include <polysolve/Utils.hpp>
 
+#include <Eigen/LU>
+
 #if defined(SPDLOG_FMT_EXTERNAL)
 #include <fmt/color.h>
 #else
@@ -12,6 +14,14 @@
 
 namespace polysolve::nonlinear
 {
+    namespace
+    {
+        bool valid_low_rank(const Eigen::MatrixXd &columns, const Eigen::VectorXd &coefficients, const Eigen::Index dofs)
+        {
+            return columns.rows() == dofs && columns.cols() == coefficients.size()
+                   && columns.allFinite() && coefficients.allFinite() && (coefficients.array() > 0).all();
+        }
+    } // namespace
 
     std::vector<std::shared_ptr<DescentStrategy>> Newton::create_solver(
         const bool sparse,
@@ -187,10 +197,18 @@ namespace polysolve::nonlinear
                                               TVector &direction)
     {
         polysolve::StiffnessMatrix hessian;
+        Eigen::MatrixXd columns;
+        TVector coefficients;
 
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "assembly time", this->assembly_time, m_logger);
             compute_hessian(objFunc, x, hessian);
+            objFunc.hessian_low_rank(x, columns, coefficients);
+            if ((columns.cols() != 0 || coefficients.size() != 0) && !valid_low_rank(columns, coefficients, hessian.rows()))
+            {
+                m_logger.debug("Invalid low-rank Hessian dimensions or coefficients");
+                return std::nan("");
+            }
         }
 
         {
@@ -216,10 +234,59 @@ namespace polysolve::nonlinear
                 return std::nan("");
             }
 
-            linear_solver->solve(-grad, direction); // H Δx = -g
+            linear_solver->solve(-grad, direction); // Solve with the sparse part first.
+
+            if (columns.cols() != 0)
+            {
+                // Reuse the factorization of the sparse part for every column.
+                // Iterative backends use the supplied result as an initial guess.
+                Eigen::MatrixXd inverse_columns = Eigen::MatrixXd::Zero(hessian.rows(), columns.cols());
+                try
+                {
+                    for (Eigen::Index j = 0; j < columns.cols(); ++j)
+                        linear_solver->solve(columns.col(j), inverse_columns.col(j));
+                }
+                catch (const std::runtime_error &err)
+                {
+                    m_logger.debug("Unable to solve for a low-rank Hessian column: \"{}\"", err.what());
+                    return std::nan("");
+                }
+
+                Eigen::MatrixXd middle = columns.transpose() * inverse_columns;
+                middle.diagonal().array() += coefficients.array().inverse();
+                if (!middle.allFinite())
+                {
+                    m_logger.debug("Nonfinite low-rank Hessian correction matrix");
+                    return std::nan("");
+                }
+
+                // The sparse part can be indefinite, so the middle matrix need
+                // not be positive definite even when the full Hessian is.
+                const Eigen::FullPivLU<Eigen::MatrixXd> factorization(middle);
+                if (!factorization.isInvertible())
+                {
+                    m_logger.debug("Singular low-rank Hessian correction matrix");
+                    return std::nan("");
+                }
+                const TVector correction = factorization.solve(columns.transpose() * direction);
+                direction.noalias() -= inverse_columns * correction;
+            }
         }
 
-        const double residual = objFunc.grad_norm(hessian * direction + grad, norm_type); // H Δx + g = 0
+        double residual;
+        if (columns.cols() == 0)
+        {
+            residual = objFunc.grad_norm(hessian * direction + grad, norm_type); // H Δx + g = 0
+        }
+        else
+        {
+            TVector projection = columns.transpose() * direction;
+            projection.array() *= coefficients.array();
+            TVector full_residual = hessian * direction;
+            full_residual.noalias() += columns * projection;
+            full_residual += grad;
+            residual = objFunc.grad_norm(full_residual, norm_type);
+        }
 
         if (track_info)
         {
@@ -241,6 +308,18 @@ namespace polysolve::nonlinear
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "assembly time", this->assembly_time, m_logger);
             compute_hessian(objFunc, x, hessian);
+            Eigen::MatrixXd columns;
+            TVector coefficients;
+            objFunc.hessian_low_rank(x, columns, coefficients);
+            if (columns.cols() != 0 || coefficients.size() != 0)
+            {
+                if (!valid_low_rank(columns, coefficients, hessian.rows()))
+                {
+                    m_logger.debug("Invalid low-rank Hessian dimensions or coefficients");
+                    return std::nan("");
+                }
+                hessian.noalias() += columns * coefficients.asDiagonal() * columns.transpose();
+            }
         }
 
         {
