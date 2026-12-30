@@ -73,7 +73,7 @@
         "default": 0,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: minimal change of energy (as estimated by Newton decrement) for the iterations to continue."
+        "doc": "Stop when half the quadratic form of the proposed step in the active Hessian is below this threshold. Zero disables the test. For unconstrained solvers only Hessian-based directions qualify, including projection and regularization."
     },
     {
         "pointer": "/grad_norm_tol",

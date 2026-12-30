@@ -2,6 +2,7 @@
 // License: MIT
 #include "Criteria.hpp"
 
+#include <cmath>
 #include <spdlog/fmt/fmt.h>
 #include <polysolve/Utils.hpp>
 
@@ -75,7 +76,12 @@ namespace polysolve::nonlinear
         {
             return Status::RelGradNormTolerance;
         }
-        if (stop.newtonDecrement > 0 && current.newtonDecrement < stop.newtonDecrement)
+        // Negative curvature or a filtered step in the null space is not a
+        // small Newton decrement. Allow exact zero at a stationary point.
+        const double decrement = current.newtonDecrement;
+        if (stop.newtonDecrement > 0 && std::isfinite(decrement)
+            && (decrement > 0 || (decrement == 0 && current.gradNorm == 0))
+            && decrement < stop.newtonDecrement)
         {
             return Status::NewtonDecrementTolerance;
         }

@@ -487,21 +487,6 @@ namespace polysolve::nonlinear
             // well generally gives a different quantity and can hide ascent.
             m_current.xDeltaDotGrad = delta_x.dot(grad);
 
-            if (m_stop_rescaled.newtonDecrement > 0)
-            {
-                try
-                {
-                    THessian hessian;
-                    objFunc.hessian(x, hessian);
-                    m_current.newtonDecrement = 0.5 * x.dot(hessian * x);
-                }
-                catch (const std::runtime_error &e)
-                {
-                    m_logger.error("Error computing Newton decrement: {}", e.what());
-                    m_current.newtonDecrement = NaN;
-                }
-            }
-
             if (!objFunc.is_residual() && m_strategies[m_descent_strategy]->is_direction_descent() && m_current.gradNorm != 0 && m_current.xDeltaDotGrad >= 0)
             {
                 const std::string current_name = descent_strategy_name();
@@ -544,18 +529,32 @@ namespace polysolve::nonlinear
 
             // --- Check convergence -------------------------------------------
 
-            // The slope and the length of the direction measure the distance
-            // to the minimizer only for a direction that solves with the
-            // Hessian (a Newton decrement and a Newton step). For any other
+            // The slope, step length and quadratic decrement measure distance
+            // to a minimizer only for a Hessian-based direction. For any other
             // strategy -- including a fallback reached from Newton -- they
             // measure the strategy's own scaling, so those criteria wait
             // until a Hessian-based strategy is active again. (The
             // box-constrained solver keeps its criteria.)
             if (direction_based_stops_allowed())
+            {
+                if (m_stop_rescaled.newtonDecrement > 0)
+                {
+                    try
+                    {
+                        m_current.newtonDecrement = m_strategies[m_descent_strategy]->compute_newton_decrement(objFunc, x, delta_x);
+                    }
+                    catch (const std::runtime_error &e)
+                    {
+                        m_logger.error("Error computing Newton decrement: {}", e.what());
+                        m_current.newtonDecrement = NaN;
+                    }
+                }
                 m_status = checkConvergence(m_stop_rescaled, m_current);
+            }
             else
             {
                 Criteria stop = m_stop_rescaled;
+                stop.newtonDecrement = 0;
                 stop.xDeltaDotGrad = 0;
                 stop.xDelta = 0;
                 stop.relXDelta = 0;

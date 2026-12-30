@@ -57,7 +57,7 @@ namespace polysolve::nonlinear
         /// Only then is the slope g.Δx (minus) the squared Newton decrement
         /// and the length of Δx a Newton step, so only then may the solver
         /// stop on the direction-based criteria: the slope tolerance
-        /// (advanced/derivative_along_delta_x_tol), x_delta_tol and
+        /// (advanced/derivative_along_delta_x_tol), newton_decrement_tol, x_delta_tol and
         /// rel_x_delta_tol. Any other direction's slope and length describe
         /// its own scaling: a limited-memory direction scaled by the stiffest
         /// curvature meets the slope tolerance far from any minimizer.
@@ -75,6 +75,15 @@ namespace polysolve::nonlinear
             const TVector &x,
             const TVector &grad,
             TVector &direction) = 0;
+
+        /// @brief Compute 1/2 direction^T H direction using this strategy's Hessian.
+        virtual double compute_newton_decrement(
+            Problem &objFunc, const TVector &x, const TVector &direction)
+        {
+            Problem::THessian hessian;
+            objFunc.hessian(x, hessian);
+            return 0.5 * direction.dot(hessian * direction);
+        }
 
         /// Keep timings and per-iteration info for update_solver_info (set by the Solver from
         /// /advanced/track_info).

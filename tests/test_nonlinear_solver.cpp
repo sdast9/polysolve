@@ -738,6 +738,162 @@ TEST_CASE("sample", "[solver]")
     }
 }
 
+TEST_CASE("newton-decrement-convergence", "[solver][newton-decrement]")
+{
+    QuadraticProblem problem;
+    json solver_params = {
+        {"solver", "Newton"},
+        {"newton_decrement_tol", 1e-4},
+        {"grad_norm_tol", 0},
+        {"first_grad_norm_tol", 0},
+        {"rel_grad_norm_tol", 0},
+        {"allow_non_grad_convergence", true}};
+    json linear_solver_params = {{"solver", "Eigen::SimplicialLDLT"}};
+    spdlog::logger logger("newton-decrement-convergence");
+    logger.set_level(spdlog::level::off);
+
+    auto solver = Solver::create(solver_params, linear_solver_params, 1, logger);
+    Problem::TVector x = Problem::TVector::Zero(problem.size());
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 1);
+    CHECK((x - problem.solutions()[0]).norm() < 1e-12);
+
+    x = problem.solutions()[0];
+    x(2) += 1e-3;
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 0);
+    CHECK(solver->current_criteria().newtonDecrement == Approx(1e-6));
+}
+
+TEST_CASE("newton-decrement-hessian", "[solver][newton-decrement]")
+{
+    // Model a projection with an eigenvalue floor of 4, above the raw Hessian 2I.
+    class ProjectedQuadratic : public QuadraticProblem
+    {
+    public:
+        void set_project_to_psd(bool value) override { projected = value; }
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            QuadraticProblem::hessian(x, hessian);
+            if (projected)
+                hessian *= 2;
+        }
+        void hessian(const TVector &x, TMatrix &hessian) override
+        {
+            QuadraticProblem::hessian(x, hessian);
+            if (projected)
+                hessian *= 2;
+        }
+
+        bool projected = false;
+    } problem;
+
+    const std::string strategy = GENERATE(
+        "Newton", "ProjectedNewton", "RegularizedNewton", "RegularizedProjectedNewton",
+        "DenseNewton", "DenseProjectedNewton", "DenseRegularizedNewton", "DenseRegularizedProjectedNewton");
+    const bool filtered = GENERATE(false, true);
+    INFO(strategy << ", filtered=" << filtered);
+    const bool dense = strategy.find("Dense") == 0;
+    const bool projected = strategy.find("Projected") != std::string::npos;
+    const bool regularized = strategy.find("Regularized") != std::string::npos;
+    const double hessian_coefficient = (projected ? 4.0 : 2.0) + (regularized ? 2.0 : 0.0);
+    json strategy_params = {{"type", strategy}};
+    if (regularized)
+        strategy_params["reg_weight_min"] = 2.0;
+    json solver_params = {
+        {"solver", json::array({strategy_params})},
+        {"newton_decrement_tol", 100.0},
+        {"allow_non_grad_convergence", true}};
+    json linear_solver_params = {{"solver", dense ? "Eigen::LDLT" : "Eigen::SimplicialLDLT"}};
+    spdlog::logger logger("newton-decrement-hessian");
+    logger.set_level(spdlog::level::off);
+    auto solver = Solver::create(solver_params, linear_solver_params, 1, logger);
+    if (filtered)
+        solver->set_direction_filter([](const Problem::TVector &, Problem::TVector &direction) {
+            direction(0) = 0;
+        });
+
+    Problem::TVector x = Problem::TVector::Zero(problem.size());
+    Problem::TVector grad;
+    problem.gradient(x, grad);
+    if (filtered)
+        grad(0) = 0;
+    const double direction_scale = 1.0 / hessian_coefficient;
+    const double expected = 0.5 * hessian_coefficient * direction_scale * direction_scale * grad.squaredNorm();
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 0);
+    CHECK(solver->current_criteria().newtonDecrement == Approx(expected));
+}
+
+TEST_CASE("newton-decrement-fallback", "[solver][newton-decrement]")
+{
+    // A pure gradient direction has no Newton decrement, including when
+    // reached by rejecting a filtered Newton direction.
+    const bool fallback = GENERATE(false, true);
+    INFO("fallback=" << fallback);
+    class CountingQuadratic : public QuadraticProblem
+    {
+    public:
+        using QuadraticProblem::hessian;
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            ++assemblies;
+            QuadraticProblem::hessian(x, hessian);
+        }
+        int assemblies = 0;
+    } problem;
+
+    json strategies = json::array();
+    if (fallback)
+        strategies.push_back({{"type", "Newton"}});
+    strategies.push_back({{"type", "GradientDescent"}});
+    json params = {
+        {"solver", strategies},
+        {"newton_decrement_tol", 100.0},
+        {"allow_non_grad_convergence", true}};
+    spdlog::logger logger("newton-decrement-fallback");
+    logger.set_level(spdlog::level::off);
+    auto solver = Solver::create(params, {{"solver", "Eigen::SimplicialLDLT"}}, 1, logger);
+    int directions = 0;
+    solver->set_direction_filter([&](const Problem::TVector &, Problem::TVector &direction) {
+        ++directions;
+        if (fallback && directions == 1)
+            direction *= -1; // Reject Newton and use the gradient fallback.
+        else
+            direction *= 0.5; // Exact step on this quadratic.
+    });
+    Problem::TVector x = Problem::TVector::Zero(problem.size());
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::GradNormTolerance);
+    CHECK(solver->current_criteria().iterations == 1);
+    CHECK(directions == (fallback ? 2 : 1));
+    CHECK(problem.assemblies == (fallback ? 1 : 0));
+    CHECK((x - problem.solutions()[0]).norm() < 1e-12);
+}
+
+TEST_CASE("newton-decrement-curvature", "[solver][newton-decrement]")
+{
+    // A filtered direction need not have positive curvature in an
+    // indefinite model. A nonpositive value is no evidence of convergence.
+    Criteria stop, current;
+    stop.newtonDecrement = 1e-4;
+    current.gradNorm = 1;
+    for (double value : {-1.0, 0.0, -std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+    {
+        current.newtonDecrement = value;
+        CHECK(checkConvergence(stop, current) == Status::Continue);
+    }
+    current.newtonDecrement = 1e-6;
+    CHECK(checkConvergence(stop, current) == Status::NewtonDecrementTolerance);
+    current.newtonDecrement = 0;
+    current.gradNorm = 0;
+    CHECK(checkConvergence(stop, current) == Status::NewtonDecrementTolerance);
+}
+
 TEST_CASE("iteration-callback", "[solver][callback]")
 {
     Rosenbrock problem;
